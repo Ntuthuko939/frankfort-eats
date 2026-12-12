@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frankfort Eats</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#F3F5F4;color:#17211D}
+header{background:#1F5C45;color:#fff;padding:20px 16px}
+h1{margin:0;font-size:26px}h2{font-size:18px;margin:8px 0}
+main{max-width:520px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+button,input,textarea,select{font:inherit}
+.card{background:#fff;border:1px solid #D5DCD8;border-radius:12px;padding:16px;text-align:left;color:inherit;width:100%}
+button.card{cursor:pointer}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.muted{color:#4A5751;font-size:14px}
+.warn{background:#FFF1D6;border:1px solid #B7791F;border-radius:8px;padding:12px;font-size:14px}
+label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+input,textarea,select{font-weight:400;font-size:16px;padding:12px;border:1px solid #7C8A83;border-radius:8px;background:#fff;width:100%}
+.btn{min-height:48px;border-radius:10px;border:1px solid #1F5C45;background:#fff;color:#1F5C45;font-weight:600;cursor:pointer;padding:0 16px}
+.primary{background:#A8431A;border-color:#A8431A;color:#fff}
+.qty{display:flex;align-items:center;gap:10px}.qty button{width:44px;height:44px;border-radius:22px;padding:0;font-size:22px}
+pre{white-space:pre-wrap;background:#fff;padding:12px;border-radius:8px;font-family:inherit}
+</style>
+</head>
+<body>
+<header><h1>Frankfort Eats</h1><div id="sub">Food and errands, delivered</div></header>
+<main id="app"></main>
+<script>
+// ===== SETTINGS: change these =====
+const WHATSAPP = '';          // your business WhatsApp number, e.g. '0821234567'
+const DELIVERY_FEE = 20;      // rand
+const ERRAND_FEE = 30;        // rand
+const SERVICE_FEE = 5;        // rand, added to every order
+const ROAD_FUND = '';         // registered organisation that receives road donations; empty = hidden on the live app
+// Replace the samples with places that have agreed to join, using their real prices.
+const PLACES = [
+  {name:'Sample Kota Spot', kind:'Kotas and chips', menu:[['Classic kota',35],['Full house kota',55],['Large chips',30]]},
+  {name:'Sample Grill', kind:'Plates and braai meat', menu:[['Pap and wors plate',60],['Chicken and chips',70],['Cold drink',18]]}
+];
+// ==================================
+
+const app = document.getElementById('app');
+let place = null, qty = {}, location_ = '';
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k.startsWith('on') ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v);
+  n.append(...kids);
+  return n;
+}
+const btn = (text, fn, cls = 'btn') => el('button', {type:'button', class:cls, onclick:fn}, text);
+const show = (...nodes) => { app.replaceChildren(...nodes); window.scrollTo(0, 0); };
+const saved = k => { try { return localStorage.getItem('fe_' + k) || ''; } catch { return ''; } };
+const save = (k, v) => { try { localStorage.setItem('fe_' + k, v); } catch {} };
+const testBanner = () => WHATSAPP ? '' : el('div', {class:'warn'}, 'Test version: orders are not sent yet.');
+
+function home() {
+  place = null; qty = {}; location_ = '';
+  show(testBanner(), el('h2', {}, 'Choose a restaurant'),
+    ...PLACES.map(p => el('button', {type:'button', class:'card row', onclick:() => { place = p; qty = {}; menu(); }},
+      el('div', {}, el('strong', {}, p.name), el('div', {class:'muted'}, p.kind || '')), el('span', {class:'muted'}, 'View menu'))),
+    el('h2', {}, 'Need something else?'),
+    el('button', {type:'button', class:'card', onclick:errand},
+      el('strong', {}, 'Run an errand'),
+      el('div', {class:'muted'}, 'A driver buys and collects from a shop you choose. Errand fee R' + ERRAND_FEE + ' and service fee R' + SERVICE_FEE + ', plus the shop price.')));
+}
+
+const foodTotal = () => place.menu.reduce((t, [n, p]) => t + p * (qty[n] || 0), 0);
+
+function menu() {
+  const next = btn('', checkout, 'btn primary');
+  const refresh = () => { next.textContent = 'Checkout: R' + foodTotal(); next.disabled = !foodTotal(); next.style.opacity = foodTotal() ? 1 : .5; };
+  const rows = place.menu.map(([name, price]) => {
+    const count = el('strong', {}, String(qty[name] || 0));
+    const change = d => () => { qty[name] = Math.max(0, (qty[name] || 0) + d); count.textContent = qty[name]; refresh(); };
+    const less = btn('−', change(-1)), more = btn('+', change(1));
+    less.setAttribute('aria-label', 'Remove one ' + name); more.setAttribute('aria-label', 'Add one ' + name);
+    return el('div', {class:'card row'}, el('div', {}, el('strong', {}, name), el('div', {class:'muted'}, 'R' + price)), el('div', {class:'qty'}, less, count, more));
+  });
+  refresh();
+  show(btn('Back to restaurants', home), el('h2', {}, place.name + ' menu'), ...rows, next);
+}
+
+function field(label, key, attrs = {}, tag = 'input') {
+  const input = el(tag, {name:key, required:'', ...attrs});
+  if (['name','phone','address','landmark'].includes(key)) input.value = saved(key);
+  return el('label', {}, label, input);
+}
+
+function locationButton() {
+  const b = btn('Add my GPS location (optional)', () => {
+    if (!navigator.geolocation) { b.textContent = 'Location not available on this phone'; return; }
+    b.textContent = 'Finding you...';
+    navigator.geolocation.getCurrentPosition(
+      p => { location_ = 'https://maps.google.com/?q=' + p.coords.latitude + ',' + p.coords.longitude; b.textContent = 'Location added'; },
+      () => { b.textContent = 'Could not get location. Tap to try again'; },
+      {enableHighAccuracy:true, timeout:15000});
+  });
+  return b;
+}
+
+const customerFields = () => [
+  field('Your name', 'name'),
+  field('Cellphone number', 'phone', {type:'tel'}),
+  field('Street and house number', 'address'),
+  field('Nearest landmark', 'landmark'),
+  locationButton(),
+  el('label', {}, 'Payment', el('select', {name:'pay'}, el('option', {}, 'Cash'), el('option', {}, 'EFT'))),
+  el('div', {class:'muted'}, 'Your details are used only to deliver your order.')
+];
+
+function donationField(onChange) {
+  if (WHATSAPP && !ROAD_FUND) return '';
+  const select = el('select', {name:'donate', onchange:e => onChange(Number(e.target.value))},
+    ...[0, 2, 5, 10, 20].map(v => el('option', {value:v}, v ? 'R' + v : 'No donation')));
+  return el('div', {}, el('label', {}, 'Donate to fix our streets (optional)', select),
+    el('div', {class:'muted'}, ROAD_FUND ? 'Goes to ' + ROAD_FUND + '. It is separate from our fees.' : 'Preview only: no road fund is set up, so nothing is collected.'));
+}
+
+function form(title, back, extra, buildLines, onDonate = () => {}) {
+  const f = el('form', {style:'display:flex;flex-direction:column;gap:12px'}, ...extra, ...customerFields(), donationField(onDonate),
+    el('button', {type:'submit', class:'btn primary'}, 'Send order on WhatsApp'));
+  f.addEventListener('submit', e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    ['name','phone','address','landmark'].forEach(k => save(k, d[k]));
+    const lines = [...buildLines(d), '', 'Name: ' + d.name, 'Phone: ' + d.phone,
+      'Address: ' + d.address, 'Landmark: ' + d.landmark, 'Payment: ' + d.pay];
+    if (Number(d.donate)) lines.push('Road donation: R' + d.donate + (ROAD_FUND ? ' to ' + ROAD_FUND : ' (preview only)'));
+    if (location_) lines.push('Location: ' + location_);
+    send(lines.join('\n'));
+  });
+  show(btn('Back', back), el('h2', {}, title), testBanner(), f);
+}
+
+function checkout() {
+  const items = place.menu.filter(([n]) => qty[n]).map(([n, p]) => qty[n] + ' x ' + n + ' (R' + p * qty[n] + ')');
+  const total = foodTotal() + DELIVERY_FEE + SERVICE_FEE;
+  const totalLine = el('strong', {}, 'Total R' + total);
+  const summary = el('div', {class:'card'}, ...items.map(t => el('div', {}, t)),
+    el('div', {}, 'Delivery fee R' + DELIVERY_FEE), el('div', {}, 'Service fee R' + SERVICE_FEE), totalLine);
+  form('Your details', menu, [summary],
+    () => ['NEW FOOD ORDER', 'From: ' + place.name, ...items, 'Delivery: R' + DELIVERY_FEE, 'Service fee: R' + SERVICE_FEE, 'Total (before any donation): R' + total],
+    donation => { totalLine.textContent = 'Total R' + (total + donation) + (donation ? ' including R' + donation + ' donation' : ''); });
+}
+
+function errand() {
+  form('Run an errand', home, [
+    field('Which shop?', 'shop'),
+    field('What must we buy?', 'items', {rows:'3'}, 'textarea'),
+    field('Most you want to spend (R)', 'limit', {type:'number', min:'1'}),
+    el('div', {class:'muted'}, 'Errand fee R' + ERRAND_FEE + ' and service fee R' + SERVICE_FEE + ', plus the shop price. We confirm payment with you before buying.')
+  ], d => ['NEW ERRAND', 'Shop: ' + d.shop, 'Buy: ' + d.items, 'Spending limit: R' + d.limit, 'Errand fee: R' + ERRAND_FEE, 'Service fee: R' + SERVICE_FEE]);
+}
+
+function send(message) {
+  if (!WHATSAPP) {
+    show(el('div', {class:'warn'}, 'Test version: nothing was sent. This is the message you would receive.'),
+      el('pre', {}, message), btn('Start again', home));
+    return;
+  }
+  const number = WHATSAPP.replace(/\D/g, '').replace(/^0/, '27');
+  const url = 'https://wa.me/' + number + '?text=' + encodeURIComponent(message);
+  show(el('h2', {}, 'One more step'),
+    el('p', {}, 'Open WhatsApp and press send. Your order is only placed once we reply.'),
+    el('a', {class:'btn primary', href:url, style:'display:flex;align-items:center;justify-content:center;text-decoration:none'}, 'Open WhatsApp'),
+    btn('Start again', home));
+}
+home();
+</script>
+</body>
+</html>
